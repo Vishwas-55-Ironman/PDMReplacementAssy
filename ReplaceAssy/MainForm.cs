@@ -20,9 +20,13 @@ namespace ReplaceAssy
         private readonly CheckBox _replaceAllCheckBox = new CheckBox();
         private readonly Button _loadVaultsButton = new Button();
         private readonly Button _loadComponentsButton = new Button();
+        private readonly Button _checkOutButton = new Button();
+        private readonly Button _checkInButton = new Button();
         private readonly Button _replaceButton = new Button();
         private readonly ListBox _componentListBox = new ListBox();
         private readonly TextBox _statusTextBox = new TextBox();
+        private bool _hasActiveAssemblyPdmState;
+        private bool _activeAssemblyCheckedOut;
 
         public MainForm()
         {
@@ -86,6 +90,7 @@ namespace ReplaceAssy
 
             _vaultComboBox.Dock = DockStyle.Fill;
             _vaultComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
+            _vaultComboBox.SelectedIndexChanged += delegate { RefreshActiveAssemblyPdmStateIfPossible(); };
 
             _currentAssemblyTextBox.Dock = DockStyle.Fill;
             _replacementAssemblyTextBox.Dock = DockStyle.Fill;
@@ -106,8 +111,8 @@ namespace ReplaceAssy
             panel.Controls.Add(_loadVaultsButton, 2, 0);
             panel.Controls.Add(_replaceButton, 3, 0);
 
-            AddRow(panel, 1, "Current assembly number", _currentAssemblyTextBox);
-            AddRow(panel, 2, "Replacement assembly number", _replacementAssemblyTextBox);
+            AddRow(panel, 1, "Search In Assembly", _currentAssemblyTextBox);
+            AddRow(panel, 2, "Replace with", _replacementAssemblyTextBox);
             panel.Controls.Add(_replaceAllCheckBox, 1, 3);
             panel.SetColumnSpan(_replaceAllCheckBox, 3);
 
@@ -146,12 +151,27 @@ namespace ReplaceAssy
             _loadComponentsButton.AutoSize = true;
             _loadComponentsButton.Click += delegate { LoadComponents(); };
 
+            ConfigureActionButton(_loadComponentsButton, Color.FromArgb(245, 247, 250), Color.FromArgb(32, 40, 52));
+
+            _checkOutButton.Text = "Check out";
+            _checkOutButton.AutoSize = true;
+            _checkOutButton.Click += delegate { CheckOutActiveAssembly(); };
+            ConfigureActionButton(_checkOutButton, Color.FromArgb(37, 99, 235), Color.White);
+
+            _checkInButton.Text = "Check in";
+            _checkInButton.AutoSize = true;
+            _checkInButton.Click += delegate { CheckInActiveAssembly(); };
+            ConfigureActionButton(_checkInButton, Color.FromArgb(22, 163, 74), Color.White);
+
             _componentListBox.Dock = DockStyle.Fill;
             _componentListBox.HorizontalScrollbar = true;
             _componentListBox.DoubleClick += delegate { FillCurrentAssemblyFromSelection(); };
 
             topBar.Controls.Add(label);
             topBar.Controls.Add(_loadComponentsButton);
+            topBar.Controls.Add(_checkOutButton);
+            topBar.Controls.Add(_checkInButton);
+            ApplyCheckoutButtonsState();
 
             panel.Controls.Add(topBar, 0, 0);
             panel.Controls.Add(_componentListBox, 0, 1);
@@ -204,6 +224,16 @@ namespace ReplaceAssy
             panel.Controls.Add(control, 1, row);
         }
 
+        private static void ConfigureActionButton(Button button, Color backColor, Color foreColor)
+        {
+            button.FlatStyle = FlatStyle.Flat;
+            button.FlatAppearance.BorderSize = 0;
+            button.BackColor = backColor;
+            button.ForeColor = foreColor;
+            button.Padding = new Padding(12, 5, 12, 5);
+            button.Margin = new Padding(0, 0, 8, 8);
+        }
+
         private void LoadVaults()
         {
             RunWithStatus("Reading PDM vault views...", delegate
@@ -223,6 +253,8 @@ namespace ReplaceAssy
                 Log(vaults.Count == 0
                     ? "No PDM vault views found on this workstation."
                     : "Loaded " + vaults.Count + " vault view(s).");
+
+                RefreshActiveAssemblyPdmStateIfPossible();
             });
         }
 
@@ -238,6 +270,39 @@ namespace ReplaceAssy
                 }
 
                 Log("Loaded " + components.Count + " top-level component(s).");
+                RefreshActiveAssemblyPdmState();
+            });
+        }
+
+        private void CheckOutActiveAssembly()
+        {
+            if (!ValidateVault(out PdmVaultView vault))
+            {
+                return;
+            }
+
+            RunWithStatus("Checking out active assembly...", delegate
+            {
+                string activeAssemblyPath = _solidWorksService.GetActiveAssemblyPath();
+                _pdmVaultService.CheckOutFile(vault.Name, activeAssemblyPath, Handle);
+                Log("Checked out: " + Path.GetFileName(activeAssemblyPath));
+                RefreshActiveAssemblyPdmState();
+            });
+        }
+
+        private void CheckInActiveAssembly()
+        {
+            if (!ValidateVault(out PdmVaultView vault))
+            {
+                return;
+            }
+
+            RunWithStatus("Checking in active assembly...", delegate
+            {
+                string activeAssemblyPath = _solidWorksService.GetActiveAssemblyPath();
+                _pdmVaultService.CheckInFile(vault.Name, activeAssemblyPath, Handle);
+                Log("Checked in: " + Path.GetFileName(activeAssemblyPath));
+                RefreshActiveAssemblyPdmState();
             });
         }
 
@@ -263,19 +328,30 @@ namespace ReplaceAssy
 
         private bool ValidateInputs(out PdmVaultView vault, out string currentAssembly, out string replacementAssembly)
         {
-            vault = _vaultComboBox.SelectedItem as PdmVaultView;
+            ValidateVault(out vault);
             currentAssembly = _currentAssemblyTextBox.Text.Trim();
             replacementAssembly = _replacementAssemblyTextBox.Text.Trim();
 
             if (vault == null)
             {
-                MessageBox.Show(this, "Select a PDM vault.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
 
             if (string.IsNullOrWhiteSpace(currentAssembly) || string.IsNullOrWhiteSpace(replacementAssembly))
             {
                 MessageBox.Show(this, "Enter current assembly number and replacement assembly number.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            return true;
+        }
+
+        private bool ValidateVault(out PdmVaultView vault)
+        {
+            vault = _vaultComboBox.SelectedItem as PdmVaultView;
+            if (vault == null)
+            {
+                MessageBox.Show(this, "Select a PDM vault.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return false;
             }
 
@@ -318,7 +394,63 @@ namespace ReplaceAssy
             _loadVaultsButton.Enabled = !busy;
             _loadComponentsButton.Enabled = !busy;
             _replaceButton.Enabled = !busy;
+            if (busy)
+            {
+                _checkOutButton.Enabled = false;
+                _checkInButton.Enabled = false;
+            }
+            else
+            {
+                ApplyCheckoutButtonsState();
+            }
+
             Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
+        }
+
+        private void RefreshActiveAssemblyPdmStateIfPossible()
+        {
+            if (_vaultComboBox.SelectedItem == null)
+            {
+                ResetActiveAssemblyPdmState();
+                return;
+            }
+
+            try
+            {
+                RefreshActiveAssemblyPdmState();
+            }
+            catch
+            {
+                ResetActiveAssemblyPdmState();
+            }
+        }
+
+        private void RefreshActiveAssemblyPdmState()
+        {
+            if (!ValidateVault(out PdmVaultView vault))
+            {
+                ResetActiveAssemblyPdmState();
+                return;
+            }
+
+            string activeAssemblyPath = _solidWorksService.GetActiveAssemblyPath();
+            _activeAssemblyCheckedOut = _pdmVaultService.IsFileCheckedOut(vault.Name, activeAssemblyPath, Handle);
+            _hasActiveAssemblyPdmState = true;
+            Log("Active assembly is " + (_activeAssemblyCheckedOut ? "checked out" : "checked in") + ": " + Path.GetFileName(activeAssemblyPath));
+            ApplyCheckoutButtonsState();
+        }
+
+        private void ResetActiveAssemblyPdmState()
+        {
+            _hasActiveAssemblyPdmState = false;
+            _activeAssemblyCheckedOut = false;
+            ApplyCheckoutButtonsState();
+        }
+
+        private void ApplyCheckoutButtonsState()
+        {
+            _checkOutButton.Enabled = _hasActiveAssemblyPdmState && !_activeAssemblyCheckedOut;
+            _checkInButton.Enabled = _hasActiveAssemblyPdmState && _activeAssemblyCheckedOut;
         }
 
         private void Log(string message)

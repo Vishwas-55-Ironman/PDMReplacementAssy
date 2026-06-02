@@ -36,6 +36,18 @@ namespace ReplaceAssy.Services
                 .ToList();
         }
 
+        public string GetActiveAssemblyPath()
+        {
+            var model = (IModelDoc2)GetActiveAssembly();
+            string path = model.GetPathName();
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                throw new InvalidOperationException("Save the active SOLIDWORKS assembly before using PDM check out/check in.");
+            }
+
+            return path;
+        }
+
         public void ReplaceTopLevelComponent(string currentAssemblyNumber, string replacementPath, bool replaceAllInstances)
         {
             IAssemblyDoc assembly = GetActiveAssembly();

@@ -54,6 +54,56 @@ namespace ReplaceAssy.Services
             throw new FileNotFoundException("Assembly '" + fileName + "' was not found in vault '" + vaultName + "'.");
         }
 
+        public bool IsFileCheckedOut(string vaultName, string filePath, IntPtr ownerWindow)
+        {
+            IEdmFolder5 folder;
+            IEdmFile5 file = GetVaultFile(vaultName, filePath, ownerWindow, out folder);
+            return file.IsLocked;
+        }
+
+        public void CheckOutFile(string vaultName, string filePath, IntPtr ownerWindow)
+        {
+            IEdmFolder5 folder;
+            IEdmFile5 file = GetVaultFile(vaultName, filePath, ownerWindow, out folder);
+            if (file.IsLocked)
+            {
+                return;
+            }
+
+            file.LockFile(folder.ID, ownerWindow.ToInt32(), 0);
+        }
+
+        public void CheckInFile(string vaultName, string filePath, IntPtr ownerWindow)
+        {
+            IEdmFolder5 folder;
+            IEdmFile5 file = GetVaultFile(vaultName, filePath, ownerWindow, out folder);
+            if (!file.IsLocked)
+            {
+                return;
+            }
+
+            file.UnlockFile(ownerWindow.ToInt32(), "Checked in from ReplaceAssy", 0, null);
+        }
+
+        private static IEdmFile5 GetVaultFile(string vaultName, string filePath, IntPtr ownerWindow, out IEdmFolder5 folder)
+        {
+            if (string.IsNullOrWhiteSpace(filePath))
+            {
+                throw new ArgumentException("File path is required.", "filePath");
+            }
+
+            var vault = new EdmVault5();
+            vault.LoginAuto(vaultName, ownerWindow.ToInt32());
+
+            IEdmFile5 file = vault.GetFileFromPath(filePath, out folder);
+            if (file == null || folder == null)
+            {
+                throw new FileNotFoundException("The active assembly is not in the selected PDM vault: " + filePath);
+            }
+
+            return file;
+        }
+
         private static void EnsureLocalCopy(IEdmVault5 vault, string filePath)
         {
             if (string.IsNullOrWhiteSpace(filePath))

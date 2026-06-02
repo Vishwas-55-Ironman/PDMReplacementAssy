@@ -8,3 +8,4 @@ C:\Users\Administrator\OneDrive\C Sharp Projects\ChartProjects\ReplaceAssy\Repla
 C:\Users\Administrator\OneDrive\C Sharp Projects\ChartProjects\ReplaceAssy\ReplaceAssy\bin\Debug\net48\ReplaceAssy.pdb
 C:\Users\Administrator\OneDrive\C Sharp Projects\ChartProjects\ReplaceAssy\ReplaceAssy\obj\Debug\net48\ReplaceAssy.exe
 C:\Users\Administrator\OneDrive\C Sharp Projects\ChartProjects\ReplaceAssy\ReplaceAssy\obj\Debug\net48\ReplaceAssy.pdb
+C:\Users\Administrator\OneDrive\C Sharp Projects\ChartProjects\ReplaceAssy\ReplaceAssy\obj\Debug\net48\ReplaceAssy.sourcelink.json
