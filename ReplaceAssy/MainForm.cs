@@ -1,0 +1,329 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using ReplaceAssy.Models;
+using ReplaceAssy.Services;
+
+namespace ReplaceAssy
+{
+    public sealed class MainForm : Form
+    {
+        private readonly PdmVaultService _pdmVaultService = new PdmVaultService();
+        private readonly SolidWorksAssemblyService _solidWorksService = new SolidWorksAssemblyService();
+
+        private readonly ComboBox _vaultComboBox = new ComboBox();
+        private readonly TextBox _currentAssemblyTextBox = new TextBox();
+        private readonly TextBox _replacementAssemblyTextBox = new TextBox();
+        private readonly CheckBox _replaceAllCheckBox = new CheckBox();
+        private readonly Button _loadVaultsButton = new Button();
+        private readonly Button _loadComponentsButton = new Button();
+        private readonly Button _replaceButton = new Button();
+        private readonly ListBox _componentListBox = new ListBox();
+        private readonly TextBox _statusTextBox = new TextBox();
+
+        public MainForm()
+        {
+            BuildUi();
+        }
+
+        protected override void OnShown(EventArgs e)
+        {
+            base.OnShown(e);
+            LoadVaults();
+        }
+
+        private void BuildUi()
+        {
+            Text = "Replace Assembly from SOLIDWORKS PDM";
+            StartPosition = FormStartPosition.CenterScreen;
+            MinimumSize = new Size(900, 620);
+            Size = new Size(980, 680);
+
+            var root = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(16),
+                ColumnCount = 1,
+                RowCount = 4
+            };
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+            root.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+
+            var title = new Label
+            {
+                AutoSize = true,
+                Text = "Replace assembly in active SOLIDWORKS assembly",
+                Font = new Font(Font.FontFamily, 15, FontStyle.Bold),
+                Margin = new Padding(0, 0, 0, 12)
+            };
+
+            root.Controls.Add(title, 0, 0);
+            root.Controls.Add(CreateInputPanel(), 0, 1);
+            root.Controls.Add(CreateComponentPanel(), 0, 2);
+            root.Controls.Add(CreateStatusPanel(), 0, 3);
+
+            Controls.Add(root);
+        }
+
+        private Control CreateInputPanel()
+        {
+            var panel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                ColumnCount = 4,
+                Margin = new Padding(0, 0, 0, 12)
+            };
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 170));
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 145));
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 155));
+
+            _vaultComboBox.Dock = DockStyle.Fill;
+            _vaultComboBox.DropDownStyle = ComboBoxStyle.DropDownList;
+
+            _currentAssemblyTextBox.Dock = DockStyle.Fill;
+            _replacementAssemblyTextBox.Dock = DockStyle.Fill;
+
+            _replaceAllCheckBox.Text = "Replace all instances";
+            _replaceAllCheckBox.Checked = true;
+            _replaceAllCheckBox.AutoSize = true;
+
+            _loadVaultsButton.Text = "Refresh vaults";
+            _loadVaultsButton.Dock = DockStyle.Fill;
+            _loadVaultsButton.Click += delegate { LoadVaults(); };
+
+            _replaceButton.Text = "Search and replace";
+            _replaceButton.Dock = DockStyle.Fill;
+            _replaceButton.Click += delegate { ReplaceAssembly(); };
+
+            AddRow(panel, 0, "PDM vault", _vaultComboBox);
+            panel.Controls.Add(_loadVaultsButton, 2, 0);
+            panel.Controls.Add(_replaceButton, 3, 0);
+
+            AddRow(panel, 1, "Current assembly number", _currentAssemblyTextBox);
+            AddRow(panel, 2, "Replacement assembly number", _replacementAssemblyTextBox);
+            panel.Controls.Add(_replaceAllCheckBox, 1, 3);
+            panel.SetColumnSpan(_replaceAllCheckBox, 3);
+
+            return panel;
+        }
+
+        private Control CreateComponentPanel()
+        {
+            var panel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2,
+                Margin = new Padding(0, 0, 0, 12)
+            };
+            panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var topBar = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                Dock = DockStyle.Fill,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false
+            };
+
+            var label = new Label
+            {
+                AutoSize = true,
+                Text = "Top-level components in active assembly",
+                Font = new Font(Font.FontFamily, 10, FontStyle.Bold),
+                Margin = new Padding(0, 7, 14, 0)
+            };
+
+            _loadComponentsButton.Text = "Read active assembly";
+            _loadComponentsButton.AutoSize = true;
+            _loadComponentsButton.Click += delegate { LoadComponents(); };
+
+            _componentListBox.Dock = DockStyle.Fill;
+            _componentListBox.HorizontalScrollbar = true;
+            _componentListBox.DoubleClick += delegate { FillCurrentAssemblyFromSelection(); };
+
+            topBar.Controls.Add(label);
+            topBar.Controls.Add(_loadComponentsButton);
+
+            panel.Controls.Add(topBar, 0, 0);
+            panel.Controls.Add(_componentListBox, 0, 1);
+
+            return panel;
+        }
+
+        private Control CreateStatusPanel()
+        {
+            var panel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 2
+            };
+            panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            panel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+            var label = new Label
+            {
+                AutoSize = true,
+                Text = "Status",
+                Font = new Font(Font.FontFamily, 10, FontStyle.Bold),
+                Margin = new Padding(0, 0, 0, 6)
+            };
+
+            _statusTextBox.Dock = DockStyle.Fill;
+            _statusTextBox.Multiline = true;
+            _statusTextBox.ReadOnly = true;
+            _statusTextBox.ScrollBars = ScrollBars.Vertical;
+
+            panel.Controls.Add(label, 0, 0);
+            panel.Controls.Add(_statusTextBox, 0, 1);
+
+            return panel;
+        }
+
+        private static void AddRow(TableLayoutPanel panel, int row, string labelText, Control control)
+        {
+            panel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            panel.Controls.Add(new Label
+            {
+                AutoSize = true,
+                Text = labelText,
+                Anchor = AnchorStyles.Left,
+                Margin = new Padding(0, 7, 8, 7)
+            }, 0, row);
+
+            control.Margin = new Padding(0, 3, 8, 3);
+            panel.Controls.Add(control, 1, row);
+        }
+
+        private void LoadVaults()
+        {
+            RunWithStatus("Reading PDM vault views...", delegate
+            {
+                IReadOnlyList<PdmVaultView> vaults = _pdmVaultService.GetVaultViews();
+                _vaultComboBox.Items.Clear();
+                foreach (PdmVaultView vault in vaults)
+                {
+                    _vaultComboBox.Items.Add(vault);
+                }
+
+                if (_vaultComboBox.Items.Count > 0)
+                {
+                    _vaultComboBox.SelectedIndex = 0;
+                }
+
+                Log(vaults.Count == 0
+                    ? "No PDM vault views found on this workstation."
+                    : "Loaded " + vaults.Count + " vault view(s).");
+            });
+        }
+
+        private void LoadComponents()
+        {
+            RunWithStatus("Reading active SOLIDWORKS assembly...", delegate
+            {
+                IReadOnlyList<AssemblyComponentInfo> components = _solidWorksService.GetTopLevelComponents();
+                _componentListBox.Items.Clear();
+                foreach (AssemblyComponentInfo component in components)
+                {
+                    _componentListBox.Items.Add(component);
+                }
+
+                Log("Loaded " + components.Count + " top-level component(s).");
+            });
+        }
+
+        private void ReplaceAssembly()
+        {
+            if (!ValidateInputs(out PdmVaultView vault, out string currentAssembly, out string replacementAssembly))
+            {
+                return;
+            }
+
+            RunWithStatus("Searching and replacing assembly...", delegate
+            {
+                Log("Searching vault '" + vault.Name + "' for '" + replacementAssembly + "'...");
+                string replacementPath = _pdmVaultService.FindAssemblyInVault(vault.Name, replacementAssembly, Handle);
+                Log("Replacement file found: " + replacementPath);
+
+                _solidWorksService.ReplaceTopLevelComponent(currentAssembly, replacementPath, _replaceAllCheckBox.Checked);
+                Log("Replacement completed. Rebuild and check mates in SOLIDWORKS before saving.");
+
+                LoadComponents();
+            });
+        }
+
+        private bool ValidateInputs(out PdmVaultView vault, out string currentAssembly, out string replacementAssembly)
+        {
+            vault = _vaultComboBox.SelectedItem as PdmVaultView;
+            currentAssembly = _currentAssemblyTextBox.Text.Trim();
+            replacementAssembly = _replacementAssemblyTextBox.Text.Trim();
+
+            if (vault == null)
+            {
+                MessageBox.Show(this, "Select a PDM vault.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(currentAssembly) || string.IsNullOrWhiteSpace(replacementAssembly))
+            {
+                MessageBox.Show(this, "Enter current assembly number and replacement assembly number.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+
+            return true;
+        }
+
+        private void FillCurrentAssemblyFromSelection()
+        {
+            var component = _componentListBox.SelectedItem as AssemblyComponentInfo;
+            if (component == null)
+            {
+                return;
+            }
+
+            string number = Path.GetFileNameWithoutExtension(component.FilePath);
+            _currentAssemblyTextBox.Text = string.IsNullOrWhiteSpace(number) ? component.Name : number;
+        }
+
+        private void RunWithStatus(string startMessage, Action action)
+        {
+            try
+            {
+                SetBusy(true);
+                Log(startMessage);
+                action();
+            }
+            catch (Exception ex)
+            {
+                Log("ERROR: " + ex.Message);
+                MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                SetBusy(false);
+            }
+        }
+
+        private void SetBusy(bool busy)
+        {
+            _loadVaultsButton.Enabled = !busy;
+            _loadComponentsButton.Enabled = !busy;
+            _replaceButton.Enabled = !busy;
+            Cursor = busy ? Cursors.WaitCursor : Cursors.Default;
+        }
+
+        private void Log(string message)
+        {
+            _statusTextBox.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + message + Environment.NewLine);
+        }
+    }
+}
